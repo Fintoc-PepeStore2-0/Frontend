@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useCart } from "@/context/CartContext";
 import { formatCurrency } from "@/lib/formatters";
 
@@ -11,8 +11,19 @@ const ProductCard = ({ product }) => {
   const [feedback, setFeedback] = useState(null);
   const [pending, setPending] = useState(false);
 
-  const safeStock = Number(product?.stock ?? 0);
+  const initialStock = Number(product?.stock ?? 0);
+  const [availableStock, setAvailableStock] = useState(initialStock);
   const hasImage = Boolean(product?.image);
+
+  useEffect(() => {
+    setAvailableStock(initialStock);
+  }, [initialStock]);
+
+  useEffect(() => {
+    if (availableStock > 0 && quantity > availableStock) {
+      setQuantity(availableStock);
+    }
+  }, [availableStock, quantity]);
 
   const subtitle = useMemo(
     () => product?.description ?? "Producto destacado de Pepe Store",
@@ -23,8 +34,8 @@ const ProductCard = ({ product }) => {
     setQuantity((prev) => {
       const next =
         operator === "inc" ? prev + 1 : Math.max(1, prev - 1);
-      if (safeStock > 0 && next > safeStock) {
-        return safeStock;
+      if (availableStock > 0 && next > availableStock) {
+        return availableStock;
       }
       return next;
     });
@@ -37,24 +48,47 @@ const ProductCard = ({ product }) => {
       return;
     }
     setQuantity(
-      safeStock > 0 ? Math.min(value, safeStock) : value
+      availableStock > 0 ? Math.min(value, availableStock) : value
     );
   };
 
   const handleAdd = async () => {
     if (!product?.id) return;
+
+    if (availableStock === 0) {
+      setFeedback({
+        type: "info",
+        message: "Sin stock disponible en este momento.",
+      });
+      return;
+    }
+
     setPending(true);
     try {
       await addItem(product.id, quantity);
-      setFeedback({ type: "success", message: "Agregado al carrito" });
+      const remaining =
+        availableStock > 0 ? Math.max(availableStock - quantity, 0) : 0;
+      setAvailableStock(remaining);
+      if (remaining === 0) {
+        setQuantity(1);
+      }
+      setFeedback({
+        type: "success",
+        message:
+          remaining > 0
+            ? `Agregamos ${quantity} unidad(es). Quedan ${remaining} en stock.`
+            : "Agregamos el último stock disponible. Producto agotado.",
+      });
     } catch (error) {
       setFeedback({
         type: "error",
-        message: "No pudimos agregar el producto",
+        message:
+          error?.response?.data?.message ??
+          "No pudimos agregar el producto",
       });
     } finally {
       setPending(false);
-      setTimeout(() => setFeedback(null), 2400);
+      setTimeout(() => setFeedback(null), 2600);
     }
   };
 
@@ -91,7 +125,7 @@ const ProductCard = ({ product }) => {
           </span>
         </div>
         <p className="text-xs text-pepe-text-muted">
-          Stock: {safeStock > 0 ? safeStock : "∞"}
+          Stock: {availableStock > 0 ? availableStock : "Agotado"}
         </p>
       </div>
 
@@ -109,13 +143,13 @@ const ProductCard = ({ product }) => {
             min={1}
             value={quantity}
             onChange={handleManualQuantity}
-            className="w-16 rounded-xl border-none bg-black/20 text-center text-lg font-semibold outline-none"
+            className="quantity-input w-16 rounded-xl border-none bg-black/20 text-center text-lg font-semibold outline-none appearance-none"
           />
           <button
             type="button"
             onClick={() => handleQuantity("inc")}
             className="rounded-full border border-white/20 px-3 py-1 text-lg leading-none hover:border-white/60"
-            disabled={safeStock > 0 && quantity >= safeStock}
+            disabled={availableStock > 0 && quantity >= availableStock}
           >
             +
           </button>
@@ -123,7 +157,12 @@ const ProductCard = ({ product }) => {
         <button
           type="button"
           onClick={handleAdd}
-          disabled={pending || syncing || (safeStock > 0 && quantity > safeStock)}
+          disabled={
+            pending ||
+            syncing ||
+            availableStock === 0 ||
+            (availableStock > 0 && quantity > availableStock)
+          }
           className="rounded-2xl bg-pepe-accent px-4 py-2 font-semibold text-white transition hover:bg-pepe-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pending ? "Agregando..." : "Agregar"}
@@ -133,7 +172,11 @@ const ProductCard = ({ product }) => {
       {feedback && (
         <p
           className={`text-sm ${
-            feedback.type === "success" ? "text-emerald-300" : "text-rose-300"
+            feedback.type === "success"
+              ? "text-emerald-300"
+              : feedback.type === "info"
+              ? "text-sky-300"
+              : "text-rose-300"
           }`}
         >
           {feedback.message}
